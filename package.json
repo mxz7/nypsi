@@ -52,7 +52,6 @@
     "p-all": "3.0.0",
     "sharp": "^0.35.6",
     "sudoku-gen": "^1.0.3",
-    "zlib-sync": "^0.1.10",
     "zod": "^4.6.7"
   },
   "devDependencies": {
