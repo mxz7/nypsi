@@ -22,7 +22,7 @@ importers:
         version: 2.6.3
       '@hono/node-server':
         specifier: ^2.1.12
-        version: 2.1.12(hono@4.13.19)
+        version: 2.1.12(hono@4.13.26)
       '@prisma/adapter-pg':
         specifier: ^7.10.1
         version: 7.10.1
@@ -72,8 +72,8 @@ importers:
         specifier: 3.4.1
         version: 3.4.1
       hono:
-        specifier: ^4.13.19
-        version: 4.13.19
+        specifier: ^4.13.26
+        version: 4.13.26
       ioredis:
         specifier: 6.0.0
         version: 6.0.0(supports-color@7.2.0)
@@ -1773,8 +1773,8 @@ packages:
     resolution: {integrity: sha512-EykJT/Q1KjTWctppgIAgfSO0tKVuZUjhgMr17kqTumMl6Afv3EISleU7qZUzoXDFTAHTDC4NOoG/ZxU3EvlMPQ==}
     engines: {node: '>=8'}
 
-  hono@4.13.19:
-    resolution: {integrity: sha512-KmXvQAXwcAHV+muzbIwoJ23niEB5nMoDVr9WcRkU8mvjUECm/1+7v4Jgp7P7a+H6MLFrh+vXrGonGrGS+RQfkA==}
+  hono@4.13.26:
+    resolution: {integrity: sha512-VHFrQfA69ha3J0bpxZ0P0GgoKVv6vMH6kmhYC5jmWfRrDt3z5GspR7UrCSyDAc63reI9VvsfdWvPUXjzNU3xYQ==}
     engines: {node: '>=16.9.0'}
 
   iconv-lite@0.7.3:
@@ -2754,9 +2754,9 @@ snapshots:
   '@esbuild/win32-x64@0.28.2':
     optional: true
 
-  '@hono/node-server@2.1.12(hono@4.13.19)':
+  '@hono/node-server@2.1.12(hono@4.13.26)':
     dependencies:
-      hono: 4.13.19
+      hono: 4.13.26
 
   '@img/colour@1.1.0': {}
 
@@ -3832,7 +3832,7 @@ snapshots:
 
   has-flag@4.0.0: {}
 
-  hono@4.13.19: {}
+  hono@4.13.26: {}
 
   iconv-lite@0.7.3:
     dependencies:
