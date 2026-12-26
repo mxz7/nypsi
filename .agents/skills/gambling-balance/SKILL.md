@@ -1,6 +1,6 @@
 ---
 name: gambling-balance
-description: Preserve Nypsi gambling RTP and volatility when changing Blackjack, Dragon Tower, High-Low, Mines, or gamble multiplier behavior.
+description: Preserve Nypsi gambling RTP and volatility when changing Blackjack, Dragon Tower, High-Low, Mines, Plinko, or gamble multiplier behavior.
 ---
 
 # Gambling Balance
@@ -51,3 +51,16 @@ later hits a mine. The money bag can overwrite the diamond during board generati
 When a player reveals the money bag, call `addBalance()` immediately without awaiting or storing its
 promise. Update the board interaction, then send the follow-up notification so the payout work does
 not delay acknowledgement.
+
+## Plinko
+
+Every row is an even left/right choice, so risk only changes slot payouts in
+`src/utils/functions/plinko/payouts.ts`. The 12-row curves are shaped like Stake's but scaled from 99% to
+85% base RTP, deliberately just under Dragon Tower's average of about 87% across its floors because drops
+are quicker and need no decisions. Low and medium profit on 39% of drops and climb gradually. High profits
+on 15% and has a 200x edge slot (1 in 2,048). The gamble multiplier applies to the entire winning payout
+without a cap, like Tower, Mines, and Blackjack.
+
+Payouts below 1x are recorded as losses, but the money returned is still stored in `earned`. The
+command opens a preview, and only the drop button plays. Drops after the first skip the cooldown but earn
+half XP.

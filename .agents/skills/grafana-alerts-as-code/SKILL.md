@@ -80,6 +80,19 @@ Filter every metric to `stanza="nypsi"`; the exporter may expose unrelated inval
 stanzas. Treat missing backup metrics as alerting so loss of the exporter is not
 mistaken for a healthy backup.
 
+The last-backup error metric describes the last backup recorded in the repository.
+A newer run can abort before pgBackRest records it. The age condition can then
+fire while the error metric still reads zero. For a missed full backup, check
+`/var/log/pgbackrest/nypsi-backup.log` on Eugene for the abort reason.
+
+PostgreSQL JSON logs in Loki report the archive command's exit code. For
+`archive-push` exit code 104, inspect the PostgreSQL stderr log on Eugene
+(`/var/lib/postgresql/18/main/log/postgresql-<weekday>.log`) for the underlying
+repository error. Extract HTTP status codes or error categories when sharing
+results, since the stderr log can include request metadata. Use
+`pg_stat_archiver_archived_count` and `pg_stat_archiver_failed_count` in Prometheus
+to distinguish intermittent retries from a stalled archiver.
+
 ## State and deployment
 
 Terraform state is stored in the private Backblaze B2 bucket

@@ -299,6 +299,7 @@ export default {
       MILF_QUEUE: "nypsi:milf:queue",
       NEWS_SEEN: "nypsi:news:seen",
       NEWS: "nypsi:news",
+      PLINKO_RENDER: "nypsi:plinko:render",
       PRESENCE: "nypsi:presence",
       RESTART: "nypsi:restarting",
       JEREMY_EARNED: "nypsi:jeremyearned",

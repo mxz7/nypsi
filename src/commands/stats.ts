@@ -39,7 +39,7 @@ import { getCommandUses } from "../utils/functions/users/commands";
 import { aliasesSize, commandsSize } from "../utils/handlers/commandhandler";
 import { addCooldown, getResponse, onCooldown } from "../utils/handlers/cooldownhandler";
 import { logger } from "../utils/logger";
-import { dmQueue, mentionQueue } from "../utils/queues/queues";
+import { dmQueue, mentionQueue, plinkoQueue } from "../utils/queues/queues";
 
 const cmd = new Command("stats", "view your nypsi stats", "info");
 
@@ -570,7 +570,8 @@ async function run(
       .addField(
         "queues",
         `**dm queue pending** ${await dmQueue.count()}\n` +
-          `**mention queue pending** ${await mentionQueue.count()}`,
+          `**mention queue pending** ${await mentionQueue.count()}\n` +
+          `**plinko queue pending** ${await plinkoQueue.count()}`,
         true,
       )
       .addField(

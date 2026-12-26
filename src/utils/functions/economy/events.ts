@@ -246,6 +246,7 @@ export async function addEventProgress(
         "dragontower",
         "roulette",
         "slots",
+        "plinko",
         "rps",
         "coinflip",
         "chatreaction",

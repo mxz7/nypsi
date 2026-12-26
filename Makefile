@@ -21,12 +21,16 @@ run-worker-mentions:
 run-worker-dms:
 	node dist/worker-queues/dms.js
 
+run-worker-plinko:
+	node dist/worker-queues/plinko.js
+
 dev: build
 	trap 'kill 0' EXIT; \
 	$(MAKE) watch & \
 	$(MAKE) run & \
 	$(MAKE) run-worker-mentions & \
-	$(MAKE) run-worker-dms
+	$(MAKE) run-worker-dms & \
+	$(MAKE) run-worker-plinko
 
 checks:
 	CI=true pnpm lint

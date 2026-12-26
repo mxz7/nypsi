@@ -111,12 +111,7 @@ export async function createGame(
         game: opts.game,
         win: opts.result == "win" ? 1 : opts.result == "lose" ? 0 : 2,
         bet: opts.bet,
-        earned:
-          opts.result === "win"
-            ? Math.floor(opts.earned || 0)
-            : opts.result === "draw"
-              ? Math.floor(opts.bet || 0)
-              : 0,
+        earned: opts.result === "draw" ? Math.floor(opts.bet || 0) : Math.floor(opts.earned || 0),
         xpEarned: opts.xp || 0,
         outcome: opts.outcome,
       },

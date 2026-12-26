@@ -11,7 +11,7 @@ pnpm format        # oxfmt --write
 pnpm validate      # format:check + test + lint
 
 make build         # tsc --incremental → dist/
-make dev           # watch + bot + worker-mentions + worker-dms (full local dev)
+make dev           # watch + bot + worker-mentions + worker-dms + worker-plinko (full local dev)
 make check         # lint + format:check + build
 ```
 
@@ -32,7 +32,7 @@ Use `pnpm install` for adding packages, optionally specifying `-D`, you will ver
 | `src/utils/functions/` | Domain logic (economy/, guilds/, users/, leaderboards/, …)        |
 | `src/utils/handlers/`  | Command dispatch, cooldowns, interaction routing                  |
 | `src/init/`            | Startup singletons: database, redis, s3                           |
-| `src/worker-queues/`   | BullMQ workers (mentions, dms) – separate Node processes          |
+| `src/worker-queues/`   | BullMQ workers (mentions, dms, plinko) – separate Node processes  |
 | `src/api/`             | Hono REST API (bearer-auth protected)                             |
 | `src/models/`          | Core types: `Command`, `Client`, `EmbedBuilders`                  |
 | `src/types/`           | Shared TS interfaces (Economy, Jobs, Workers, …)                  |

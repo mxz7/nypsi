@@ -29,6 +29,11 @@
     "name": "slots",
     "description": "win {target} games of slots!"
   },
+  "plinko": {
+    "id": "plinko",
+    "name": "plinko",
+    "description": "win {target} games of plinko!"
+  },
   "rps": {
     "id": "rps",
     "name": "rock paper scissors",
