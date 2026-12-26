@@ -9,27 +9,34 @@ function pathToSlot(slot: number) {
   return Array.from({ length: PLINKO_ROWS }, (_, row) => row < slot);
 }
 
-describe("renderPlinko", () => {
-  test.each(multipliers.map((_, slot) => slot))("ends with slot %i outlined", async (slot) => {
-    const { animation, still } = await renderPlinko(pathToSlot(slot), multipliers, () => 0.5);
-    const { pages } = await sharp(animation, { animated: true }).metadata();
+async function getOutlinedSlots(image: sharp.Sharp) {
+  const pixels = await image.removeAlpha().raw().toBuffer();
 
-    for (const image of [sharp(animation, { page: pages - 1 }), sharp(still)]) {
-      const pixels = await image.removeAlpha().raw().toBuffer();
+  return multipliers.flatMap((_, slot) => {
+    const x = 400 + (slot - PLINKO_ROWS / 2) * 58;
+    const offset = (511 * 800 + x) * 3;
 
-      const outlined = multipliers.map((_, i) => {
-        const x = 400 + (i - PLINKO_ROWS / 2) * 58;
-        const offset = (511 * 800 + x) * 3;
-
-        return Math.min(...pixels.subarray(offset, offset + 3)) > 235;
-      });
-
-      expect(outlined).toEqual(multipliers.map((_, i) => i === slot));
-    }
+    return Math.min(...pixels.subarray(offset, offset + 3)) > 235 ? [slot] : [];
   });
+}
 
-  test("plays once and reports how long the drop lasts", async () => {
-    const { animation, duration } = await renderPlinko(pathToSlot(4), multipliers);
+describe("renderPlinko", () => {
+  test.each([...multipliers.map((_, slot) => [slot]), [2, 6, 11], [5, 6, 6, 7, 12]])(
+    "ends with every landed slot outlined for %j",
+    async (...slots) => {
+      const paths = slots.map(pathToSlot);
+      const { animation, still } = await renderPlinko(paths, multipliers, () => 0.5);
+      const { pages } = await sharp(animation, { animated: true }).metadata();
+
+      for (const image of [sharp(animation, { page: pages - 1 }), sharp(still)]) {
+        expect(await getOutlinedSlots(image)).toEqual([...new Set(slots)]);
+      }
+    },
+  );
+
+  test.each([1, 5])("plays once and reports how long %i balls last", async (balls) => {
+    const paths = Array.from({ length: balls }, () => pathToSlot(4));
+    const { animation, duration } = await renderPlinko(paths, multipliers);
     const { delay, width, height } = await sharp(animation, { animated: true }).metadata();
 
     expect(animation.includes("NETSCAPE")).toBe(false);
@@ -38,7 +45,8 @@ describe("renderPlinko", () => {
   });
 
   test("rejects paths and multipliers that do not fit the board", async () => {
-    await expect(renderPlinko([true], multipliers)).rejects.toThrow("path");
-    await expect(renderPlinko(pathToSlot(4), [1])).rejects.toThrow("multipliers");
+    await expect(renderPlinko([], multipliers)).rejects.toThrow("path");
+    await expect(renderPlinko([[true]], multipliers)).rejects.toThrow("path");
+    await expect(renderPlinko([pathToSlot(4)], [1])).rejects.toThrow("multipliers");
   });
 });

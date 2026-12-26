@@ -129,11 +129,22 @@ const message = {
 };
 
 function createResponse(clicks: string[]) {
-  const interactions = clicks.map((customId) => ({
-    customId,
-    update: vi.fn(async (_data: Record<string, any>) => {}),
-    deferUpdate: vi.fn(async () => {}),
-  }));
+  const interactions = clicks.map((customId) => {
+    const interaction = {
+      customId,
+      deferred: false,
+      replied: false,
+      update: vi.fn(async (_data: Record<string, any>) => {
+        interaction.replied = true;
+      }),
+      deferUpdate: vi.fn(async () => {
+        interaction.deferred = true;
+      }),
+      editReply: vi.fn(async (_data: Record<string, any>) => {}),
+    };
+
+    return interaction;
+  });
   const queue = [...interactions];
 
   const response = {
@@ -147,15 +158,19 @@ function createResponse(clicks: string[]) {
   return { response, interactions };
 }
 
-async function play(args: string[], clicks: string[] = []) {
-  const { response, interactions } = createResponse(clicks);
-  const send = vi.fn(async (_data: Record<string, any>) => response);
-
-  await (mocks.commands[0].run as unknown as (...args: unknown[]) => Promise<void>)(
+function run(args: string[], send: unknown) {
+  return (mocks.commands[0].run as unknown as (...args: unknown[]) => Promise<void>)(
     message,
     send,
     args,
   );
+}
+
+async function play(args: string[], clicks: string[] = []) {
+  const { response, interactions } = createResponse(clicks);
+  const send = vi.fn(async (_data: Record<string, any>) => response);
+
+  await run(args, send);
 
   return { send, response, interactions };
 }
@@ -195,14 +210,14 @@ describe("plinko", () => {
     const preview = send.mock.calls[0][0];
 
     expect(preview.files).toEqual([{ attachment: Buffer.from("preview"), name: "plinko.png" }]);
-    expect(getLabels(preview.components)).toEqual(["drop", "risk: low"]);
+    expect(getLabels(preview.components)).toEqual(["drop", "balls: 1", "risk: low"]);
 
     expect(mocks.dropPlinkoBall).not.toHaveBeenCalled();
     expect(mocks.addBalance).not.toHaveBeenCalled();
     expect(mocks.removeBalance).not.toHaveBeenCalled();
 
     expect(response.edit).toHaveBeenCalledOnce();
-    expect(getDisabled(response.edit.mock.calls[0][0].components)).toEqual([true, true]);
+    expect(getDisabled(response.edit.mock.calls[0][0].components)).toEqual([true, true, true]);
   });
 
   test("pays wins with the gamble multiplier on the whole payout", async () => {
@@ -217,19 +232,112 @@ describe("plinko", () => {
   });
 
   test("swaps the animation for a still when the result shows", async () => {
-    const { response } = await play(["1000"], ["plinko-drop"]);
+    const { interactions } = await play(["1000"], ["plinko-drop"]);
 
-    const [playing, result] = response.edit.mock.calls.map(([data]) => data);
+    const playing = interactions[0].update.mock.calls[0][0];
+    const result = interactions[0].editReply.mock.calls[0][0];
+
+    expect(interactions[0].deferUpdate).not.toHaveBeenCalled();
 
     expect(playing.attachments).toEqual([]);
-    expect(getLabels(playing.components)).toEqual(["drop", "risk: medium"]);
-    expect(getDisabled(playing.components)).toEqual([true, true]);
+    expect(getLabels(playing.components)).toEqual(["drop", "balls: 1", "risk: medium"]);
+    expect(getDisabled(playing.components)).toEqual([true, true, true]);
     expect(playing.files[0].name).toBe("plinko.gif");
     expect(result.files).toEqual([{ attachment: Buffer.from("png"), name: "plinko.png" }]);
     expect(result.attachments).toEqual([]);
     expect(result.embeds[0].data.image.url).toBe("attachment://plinko.png");
-    expect(getLabels(result.components)).toEqual(["drop", "risk: medium"]);
-    expect(getDisabled(result.components)).toEqual([false, false]);
+    expect(getLabels(result.components)).toEqual(["drop", "balls: 1", "risk: medium"]);
+    expect(getDisabled(result.components)).toEqual([false, false, false]);
+  });
+
+  test("defers when preparing the drop is slow", async () => {
+    vi.useFakeTimers();
+
+    try {
+      mocks.renderPlinkoDrop.mockImplementation(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+        return { animation: Buffer.from("gif"), still: Buffer.from("png"), duration: 1 };
+      });
+
+      const { interactions } = await play(["1000"], ["plinko-drop"]);
+
+      expect(interactions[0].deferUpdate).toHaveBeenCalledOnce();
+      expect(interactions[0].update).not.toHaveBeenCalled();
+      expect(interactions[0].editReply.mock.calls.map(([data]) => data.files[0].name)).toEqual([
+        "plinko.gif",
+        "plinko.png",
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("edits the message when the interaction cannot be answered", async () => {
+    const { response, interactions } = createResponse(["plinko-drop"]);
+    interactions[0].update.mockRejectedValue(new Error("unknown interaction"));
+
+    await run(
+      ["1000"],
+      vi.fn(async () => response),
+    );
+
+    expect(response.edit.mock.calls[0][0].files[0].name).toBe("plinko.gif");
+  });
+
+  test("splits the bet between the balls and records one game", async () => {
+    mocks.dropPlinkoBall
+      .mockReturnValueOnce({ path: [true], payout: 1.5 })
+      .mockReturnValueOnce({ path: [false], payout: 0.5 })
+      .mockReturnValueOnce({ path: [true], payout: 3 });
+
+    const { send } = await play(["x3", "3000"], ["plinko-drop"]);
+
+    expect(getLabels(send.mock.calls[0][0].components)).toContain("balls: 3");
+    expect(mocks.renderPlinkoDrop).toHaveBeenCalledWith([[true], [false], [true]], "medium");
+    expect(mocks.addBalance).toHaveBeenCalledExactlyOnceWith(message.member, 3800);
+    expect(mocks.createGame).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        bet: 3000,
+        result: "win",
+        earned: 6800,
+        outcome: "**risk** medium\n**balls** 3\n**landed on** `1.5x` `0.5x` `3x`",
+      }),
+    );
+  });
+
+  test("loses when winning balls do not cover the bet", async () => {
+    mocks.dropPlinkoBall
+      .mockReturnValueOnce({ path: [], payout: 1.5 })
+      .mockReturnValue({ path: [], payout: 0.3 });
+
+    await play(["3000", "x3"], ["plinko-drop"]);
+
+    expect(mocks.removeBalance).toHaveBeenCalledExactlyOnceWith(message.member, 300);
+    expect(mocks.createGame).toHaveBeenCalledWith(
+      expect.objectContaining({ result: "lose", earned: 2700, xp: 0 }),
+    );
+  });
+
+  test("draws when the bet is returned exactly", async () => {
+    mocks.getGambleMulti.mockResolvedValue({ multi: 0 });
+    mocks.dropPlinkoBall
+      .mockReturnValueOnce({ path: [], payout: 3 })
+      .mockReturnValue({ path: [], payout: 0.5 });
+
+    await play(["1000", "x5"], ["plinko-drop"]);
+
+    expect(mocks.addBalance).not.toHaveBeenCalled();
+    expect(mocks.removeBalance).not.toHaveBeenCalled();
+    expect(mocks.createGame).toHaveBeenCalledWith(
+      expect.objectContaining({ result: "draw", earned: 1000, xp: 0 }),
+    );
+  });
+
+  test("changes the ball count for the next drop", async () => {
+    const { interactions } = await play(["1000"], ["plinko-balls", "plinko-drop"]);
+
+    expect(getLabels(interactions[0].update.mock.calls[0][0].components)).toContain("balls: 3");
+    expect(mocks.dropPlinkoBall).toHaveBeenCalledTimes(3);
   });
 
   test("only takes the unreturned part of a losing bet", async () => {
@@ -250,7 +358,7 @@ describe("plinko", () => {
 
     const preview = interactions[0].update.mock.calls[0][0];
 
-    expect(getLabels(preview.components)).toEqual(["drop", "risk: high"]);
+    expect(getLabels(preview.components)).toEqual(["drop", "balls: 1", "risk: high"]);
     expect(preview.embeds[0].data.description).toContain("**risk** high");
     expect(mocks.renderPlinkoBoard.mock.calls).toEqual([["medium"], ["high"]]);
     expect(mocks.dropPlinkoBall.mock.calls).toEqual([["high", false]]);
@@ -268,18 +376,22 @@ describe("plinko", () => {
   test("disables the buttons when the next bet is unaffordable", async () => {
     mocks.getBalance.mockResolvedValueOnce(1000).mockResolvedValueOnce(1000).mockResolvedValue(300);
 
-    const { response } = await play(["1000"], ["plinko-drop", "plinko-drop"]);
+    const { interactions } = await play(["1000"], ["plinko-drop", "plinko-drop"]);
 
     expect(mocks.dropPlinkoBall).toHaveBeenCalledOnce();
-    expect(getDisabled(response.edit.mock.calls.at(-1)[0].components)).toEqual([true, true]);
+    expect(getDisabled(interactions[0].editReply.mock.calls.at(-1)[0].components)).toEqual([
+      true,
+      true,
+      true,
+    ]);
   });
 
   test("takes nothing when the balance was spent before dropping", async () => {
     mocks.getBalance.mockResolvedValueOnce(1000).mockResolvedValue(500);
 
-    const { response } = await play(["1000"], ["plinko-drop"]);
+    const { interactions } = await play(["1000"], ["plinko-drop"]);
 
-    expect(response.edit.mock.calls.at(-1)[0].embeds[0].data.description).toContain(
+    expect(interactions[0].update.mock.calls.at(-1)[0].embeds[0].data.description).toContain(
       "cannot afford",
     );
     expect(mocks.addBalance).not.toHaveBeenCalled();

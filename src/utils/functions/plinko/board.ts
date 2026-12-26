@@ -25,6 +25,8 @@ const FALL_FRAMES = 7;
 const BOUNCE_FRAMES = 6;
 const LANDING_FRAMES = 12;
 const PEG_FLASH_FRAMES = 9;
+const BALL_STAGGER_FRAMES = 8;
+const PULSE_FRAMES = 14;
 const SLOT_PRESS = [5, 9, 10, 8, 5, 2, 0, -2, -2, -1, 0];
 
 const BACKGROUND = "#15161e";
@@ -251,7 +253,7 @@ async function createPalette(art: BoardArt, sprites: SharedSprites): Promise<Uin
 
   for (let slot = 0; slot <= PLINKO_ROWS; slot++) {
     const path = Array.from({ length: PLINKO_ROWS }, (_, row) => row < slot);
-    const timeline = createTimeline(art, sprites, path, () => 0.5);
+    const timeline = createTimeline(art, sprites, [path], () => 0.5);
 
     const falling = timeline[10 + slot * 5];
     countColors(drawArea(art, changedArea([], falling), falling));
@@ -401,80 +403,118 @@ function createBallPositions(path: boolean[], random: () => number) {
   return positions;
 }
 
-/** Lists the layers drawn over the empty board in each frame */
+/** Glow of a slot that was landed on while other balls are still falling */
+function pulseAlpha(age: number) {
+  if (age < 0 || age >= PULSE_FRAMES) return 0;
+
+  return Math.min(1, (age + 1) / 3) * (1 - age / PULSE_FRAMES);
+}
+
+/**
+ * Lists the layers drawn over the empty board in each frame.
+ *
+ * Slots pulse as each ball lands, then the other slots dim once the last ball has landed.
+ */
 function createTimeline(
   art: BoardArt,
   sprites: SharedSprites,
-  path: boolean[],
+  paths: boolean[][],
   random: () => number,
 ): Layer[][] {
-  const positions = createBallPositions(path, random);
-  const landingSlot = path.filter(Boolean).length;
-  const { button, winner, glow } = art.slots[landingSlot];
+  const balls = paths.map((path, i) => {
+    const positions = createBallPositions(path, random);
+    const start = i * BALL_STAGGER_FRAMES;
 
-  const landingX = slotX(landingSlot);
-  const slotLeft = landingX - SLOT_WIDTH / 2;
-
-  const hits: { x: number; y: number; frame: number }[] = [];
-  const timeline: Layer[][] = [];
-
-  const addPegs = (layers: Layer[], frame: number) => {
-    for (const hit of hits) {
-      const flash = 1 - (frame - hit.frame) / PEG_FLASH_FRAMES;
-
-      if (flash > 0) layers.push(centered(sprites.flash, hit.x, hit.y, flash));
-      layers.push(centered(sprites.litPeg, hit.x, hit.y));
-    }
-  };
-
-  positions.forEach((position, frame) => {
-    if (position.hitRow !== undefined) {
-      const column = path.slice(0, position.hitRow).filter(Boolean).length + 1;
-
-      hits.push({ ...pegPosition(position.hitRow, column), frame });
-    }
-
-    const layers: Layer[] = [];
-    addPegs(layers, frame);
-
-    for (let age = 4; age >= 1; age--) {
-      const previous = positions[frame - age];
-
-      if (previous) layers.push(centered(sprites.trail, previous.x, previous.y, 0.4 - age * 0.08));
-    }
-
-    layers.push(centered(sprites.ball, position.x, position.y));
-
-    if (position.y + BALL_RADIUS >= SLOT_TOP) {
-      layers.push({ sprite: button, x: slotLeft, y: SLOT_TOP, alpha: 1 });
-    }
-
-    timeline.push(layers);
+    return {
+      path,
+      positions,
+      start,
+      landing: start + positions.length,
+      slot: path.filter(Boolean).length,
+    };
   });
 
-  for (let i = 0; i < LANDING_FRAMES; i++) {
-    const progress = Math.min(1, (i + 1) / 7);
-    const offset = SLOT_PRESS[i] ?? 0;
+  const lastLanding = balls.at(-1).landing;
+  const winners = new Set(balls.map((ball) => ball.slot));
 
-    const layers: Layer[] = [];
-    addPegs(layers, positions.length + i);
+  const hits = new Map<string, { x: number; y: number; frame: number }>();
+  const timeline: Layer[][] = [];
 
-    layers.push({ sprite: sprites.slotEraser, x: slotLeft, y: SLOT_TOP, alpha: 1 });
-    layers.push(centered(glow, landingX, SLOT_TOP + SLOT_HEIGHT / 2, progress));
+  for (let frame = 0; frame < lastLanding + LANDING_FRAMES; frame++) {
+    const finished = frame >= lastLanding;
+    const progress = finished ? Math.min(1, (frame - lastLanding + 1) / 7) : 0;
 
-    for (let slot = 0; slot < art.slots.length; slot++) {
-      const x = slotX(slot) - SLOT_WIDTH / 2;
+    const pegs: Layer[] = [];
+    const falling: Layer[] = [];
+    const glows: Layer[] = [];
+    const slots: Layer[] = [];
 
-      if (slot === landingSlot) continue;
+    const landings = new Map<number, number>();
+    const visibleSlots = new Set<number>();
 
-      layers.push(
-        { sprite: art.slots[slot].button, x, y: SLOT_TOP, alpha: 1 },
-        { sprite: sprites.slotShade, x, y: SLOT_TOP, alpha: progress * 0.62 },
-      );
+    for (const { path, positions, start, landing, slot } of balls) {
+      const position = positions[frame - start];
+
+      if (frame >= landing) landings.set(slot, frame - landing);
+      if (!position) continue;
+
+      if (position.hitRow !== undefined) {
+        const column = path.slice(0, position.hitRow).filter(Boolean).length + 1;
+
+        hits.set(`${position.hitRow}:${column}`, {
+          ...pegPosition(position.hitRow, column),
+          frame,
+        });
+      }
+
+      for (let age = 4; age >= 1; age--) {
+        const previous = positions[frame - start - age];
+
+        if (previous) {
+          falling.push(centered(sprites.trail, previous.x, previous.y, 0.4 - age * 0.08));
+        }
+      }
+
+      falling.push(centered(sprites.ball, position.x, position.y));
+
+      if (position.y + BALL_RADIUS >= SLOT_TOP) visibleSlots.add(slot);
     }
 
-    layers.push({ sprite: winner, x: slotLeft, y: SLOT_TOP + offset, alpha: 1 });
-    timeline.push(layers);
+    for (const hit of hits.values()) {
+      const flash = 1 - (frame - hit.frame) / PEG_FLASH_FRAMES;
+
+      if (flash > 0) pegs.push(centered(sprites.flash, hit.x, hit.y, flash));
+      pegs.push(centered(sprites.litPeg, hit.x, hit.y));
+    }
+
+    for (const [slot, age] of landings) {
+      const alpha = Math.max(progress, pulseAlpha(age));
+
+      if (alpha === 0) continue;
+
+      const x = slotX(slot);
+
+      pegs.push({ sprite: sprites.slotEraser, x: x - SLOT_WIDTH / 2, y: SLOT_TOP, alpha: 1 });
+      glows.push(centered(art.slots[slot].glow, x, SLOT_TOP + SLOT_HEIGHT / 2, alpha));
+
+      for (const neighbour of [slot - 1, slot, slot + 1]) visibleSlots.add(neighbour);
+    }
+
+    art.slots.forEach(({ button, winner }, slot) => {
+      if (!finished && !visibleSlots.has(slot)) return;
+
+      const x = slotX(slot) - SLOT_WIDTH / 2;
+      const isWinner = finished && winners.has(slot);
+      const offset = SLOT_PRESS[landings.get(slot)] ?? 0;
+
+      slots.push({ sprite: isWinner ? winner : button, x, y: SLOT_TOP + offset, alpha: 1 });
+
+      if (finished && !isWinner) {
+        slots.push({ sprite: sprites.slotShade, x, y: SLOT_TOP, alpha: progress * 0.62 });
+      }
+    });
+
+    timeline.push([...pegs, ...glows, ...falling, ...slots]);
   }
 
   return timeline;
@@ -573,24 +613,27 @@ export async function renderPlinkoPreview(multipliers: number[]): Promise<Buffer
 }
 
 /**
- * Renders a ball drop as a GIF that plays once, with a PNG still of its final frame.
+ * Renders balls dropping one after another as a GIF that plays once, with a PNG still of its final frame.
  *
- * @param path one entry per row, true when the ball bounces right
+ * @param paths one path per ball, with an entry per row that is true when the ball bounces right
  * @param multipliers payout of each slot from left to right
  */
 export async function renderPlinko(
-  path: boolean[],
+  paths: boolean[][],
   multipliers: number[],
   random: () => number = Math.random,
 ): Promise<PlinkoRender> {
-  if (path.length !== PLINKO_ROWS) throw new Error(`path must have ${PLINKO_ROWS} rows`);
+  if (paths.length === 0) throw new Error("at least one path is required");
+  if (paths.some((path) => path.length !== PLINKO_ROWS)) {
+    throw new Error(`path must have ${PLINKO_ROWS} rows`);
+  }
   if (multipliers.length !== PLINKO_ROWS + 1) {
     throw new Error(`multipliers must have ${PLINKO_ROWS + 1} slots`);
   }
 
   const [board, sprites] = await Promise.all([getBoard(multipliers), getSharedSprites()]);
 
-  const timeline = createTimeline(board, sprites, path, random);
+  const timeline = createTimeline(board, sprites, paths, random);
   const frames: GifFrame[] = [
     { x: 0, y: 0, width: WIDTH, height: HEIGHT, delay: FRAME_DELAY, data: board.firstFrame },
   ];

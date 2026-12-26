@@ -28,7 +28,7 @@ beforeEach(() => {
 });
 
 test("collects a drop's images and removes them from redis", async () => {
-  await expect(renderPlinkoDrop([true], "low")).resolves.toEqual({
+  await expect(renderPlinkoDrop([[true]], "low")).resolves.toEqual({
     animation,
     still,
     duration: 2520,
@@ -41,7 +41,7 @@ test("collects a drop's images and removes them from redis", async () => {
 test("rejects when the images have expired", async () => {
   mocks.hgetallBuffer.mockResolvedValue({});
 
-  await expect(renderPlinkoDrop([true], "low")).rejects.toThrow("expired");
+  await expect(renderPlinkoDrop([[true]], "low")).rejects.toThrow("expired");
 });
 
 test("renders each preview once", async () => {

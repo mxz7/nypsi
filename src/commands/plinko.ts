@@ -1,12 +1,16 @@
+import { flavors } from "@catppuccin/palette";
 import {
   ActionRowBuilder,
   ButtonBuilder,
   ButtonInteraction,
   ButtonStyle,
+  ColorResolvable,
   CommandInteraction,
   Interaction,
+  InteractionUpdateOptions,
   Message,
   MessageActionRowComponentBuilder,
+  MessageEditOptions,
   MessageFlags,
   WebhookClient,
 } from "discord.js";
@@ -40,15 +44,18 @@ import { getPrefix } from "../utils/functions/guilds/utils.js";
 import {
   calculatePlinkoReturn,
   dropPlinkoBall,
+  getNextPlinkoBalls,
   getNextPlinkoRisk,
+  parsePlinkoBalls,
   parsePlinkoRisk,
+  PLINKO_BALLS,
   PLINKO_RISKS,
 } from "../utils/functions/plinko/game.js";
 import { PLINKO_PAYOUTS, PlinkoRisk } from "../utils/functions/plinko/payouts.js";
 import { renderPlinkoBoard, renderPlinkoDrop } from "../utils/functions/plinko/render.js";
 import { percentChance } from "../utils/functions/random.js";
 import sleep from "../utils/functions/sleep.js";
-import { escapeFormattingCharacters } from "../utils/functions/string.js";
+import { escapeFormattingCharacters, pluralize } from "../utils/functions/string.js";
 import { hasAdminPermission } from "../utils/functions/users/admin.js";
 import { recentCommands } from "../utils/functions/users/commands.js";
 import { addHourlyCommand } from "../utils/handlers/commandhandler.js";
@@ -59,9 +66,23 @@ type PlinkoMessage = NypsiMessage | (NypsiCommandInteraction & CommandInteractio
 
 const LOAD_DELAY = 500;
 const BUTTON_TIME = 30_000;
+const DEFER_DELAY = 2000;
 const REPLAY_XP_MULTIPLIER = 0.5;
 
-const cmd = new Command("plinko", "drop a ball and see where it lands", "money");
+const RESULT_COLORS = {
+  win: Constants.EMBED_SUCCESS_COLOR,
+  lose: Constants.EMBED_FAIL_COLOR,
+  draw: flavors.macchiato.colors.yellow.hex as ColorResolvable,
+};
+
+interface PlinkoOptions {
+  risk: PlinkoRisk;
+  balls: number;
+}
+
+type Reply = (data: InteractionUpdateOptions & MessageEditOptions) => Promise<unknown>;
+
+const cmd = new Command("plinko", "drop balls and see where they land", "money");
 
 cmd.slashEnabled = true;
 cmd.slashData
@@ -74,6 +95,18 @@ cmd.slashData
       .setDescription("higher risk has bigger wins and bigger losses")
       .setRequired(false)
       .setChoices(...PLINKO_RISKS.map((risk) => ({ name: risk, value: risk }))),
+  )
+  .addStringOption((option) =>
+    option
+      .setName("balls")
+      .setDescription("your bet is split between the balls")
+      .setRequired(false)
+      .setChoices(
+        ...PLINKO_BALLS.map((balls) => ({
+          name: `${balls} ${pluralize("ball", balls)}`,
+          value: `x${balls}`,
+        })),
+      ),
   );
 
 async function run(message: PlinkoMessage, send: SendMessage, args: string[]) {
@@ -87,7 +120,9 @@ async function run(message: PlinkoMessage, send: SendMessage, args: string[]) {
   if (!(await userExists(message.member))) await createUser(message.member);
 
   const risk = args.map(parsePlinkoRisk).find(Boolean) ?? "medium";
-  const betArgument = args.find((arg) => arg && !parsePlinkoRisk(arg)) ?? "";
+  const balls = args.map(parsePlinkoBalls).find(Boolean) ?? 1;
+  const betArgument =
+    args.find((arg) => arg && !parsePlinkoRisk(arg) && !parsePlinkoBalls(arg)) ?? "";
 
   if (
     betArgument.toLowerCase() === "odds" ||
@@ -97,22 +132,23 @@ async function run(message: PlinkoMessage, send: SendMessage, args: string[]) {
 
     const embed = new CustomEmbed(message.member)
       .setHeader("plinko help")
-      .addField("usage", `${prefix}plinko <bet> (low/medium/high)\n${prefix}plinko odds`)
+      .addField(
+        "usage",
+        `${prefix}plinko <bet> (low/medium/high) (${PLINKO_BALLS.map((i) => `x${i}`).join("/")})\n${prefix}plinko odds`,
+      )
       .addField(
         "payouts",
-        PLINKO_RISKS.map(
-          (i) => `**${i}** ${PLINKO_PAYOUTS[i].map((payout) => `${payout}x`).join(" ")}`,
-        ).join("\n"),
+        PLINKO_RISKS.map((i) => `**${i}** ${formatPayouts(PLINKO_PAYOUTS[i])}`).join("\n"),
       )
       .addField(
         "help",
-        "the ball has an even chance of going left or right at every peg, risk only changes the payouts",
+        "the ball has an even chance of going left or right at every peg, risk only changes the payouts\n\nwhen dropping multiple balls, your bet is split evenly between them",
       );
 
     return send({ embeds: [embed] });
   }
 
-  return openGame(message, send, betArgument, risk).catch((error: unknown) => {
+  return openGame(message, send, betArgument, { risk, balls }).catch((error: unknown) => {
     logger.error(`plinko: ${message.author.id} game failed`, { error });
 
     return send({
@@ -129,7 +165,7 @@ async function openGame(
   message: PlinkoMessage,
   send: SendMessage,
   betArgument: string,
-  risk: PlinkoRisk,
+  options: PlinkoOptions,
 ) {
   recentCommands.set(message.author.id, Date.now());
 
@@ -139,7 +175,7 @@ async function openGame(
 
   await addCooldown(cmd.name, message.member, 10);
 
-  const msg = await send(await createPreview(message, initial.bet, risk));
+  const msg = await send(await createPreview(message, initial.bet, options));
 
   let { bet } = initial;
   let isReplay = false;
@@ -153,31 +189,54 @@ async function openGame(
       .catch((): null => null)) as ButtonInteraction | null;
 
     if (!interaction) {
-      return msg.edit({ components: [createButtons(risk, true)] }).catch(() => {});
+      return msg.edit({ components: [createButtons(options, true)] }).catch(() => {});
     }
 
-    if (interaction.customId === "plinko-risk") {
-      risk = getNextPlinkoRisk(risk);
-      const preview = { ...(await createPreview(message, bet, risk)), attachments: [] as [] };
+    const reply = createReply(interaction, msg);
 
-      await interaction.update(preview).catch(() => msg.edit(preview));
+    if (interaction.customId !== "plinko-drop") {
+      options =
+        interaction.customId === "plinko-risk"
+          ? { ...options, risk: getNextPlinkoRisk(options.risk) }
+          : { ...options, balls: getNextPlinkoBalls(options.balls) };
+
+      await reply({ ...(await createPreview(message, bet, options)), attachments: [] });
       continue;
     }
 
-    await interaction.deferUpdate();
-
     if (isReplay && !(await trackReplay(message))) {
-      return msg.edit({ components: [createButtons(risk, true)] });
+      return reply({ components: [createButtons(options, true)] });
     }
 
-    if (await isUnavailable(message, msg, risk)) return;
+    if (await isUnavailable(message, reply, options)) return;
 
-    bet = await drop(message, msg, bet, betArgument, risk, isReplay);
+    bet = await drop(message, reply, bet, betArgument, options, isReplay);
 
     if (!bet) return;
 
     isReplay = true;
   }
+}
+
+/** Responds with an update, deferring first if the response takes too long to prepare */
+function createReply(interaction: ButtonInteraction, msg: Message): Reply {
+  let deferral: Promise<unknown>;
+
+  const timeout = setTimeout(() => {
+    deferral = interaction.deferUpdate().catch(() => {});
+  }, DEFER_DELAY);
+
+  return async (data) => {
+    clearTimeout(timeout);
+    await deferral;
+
+    const response =
+      interaction.deferred || interaction.replied
+        ? interaction.editReply(data)
+        : interaction.update(data);
+
+    return response.catch(() => msg.edit(data));
+  };
 }
 
 async function getBet(
@@ -204,12 +263,12 @@ async function getBet(
   return { bet };
 }
 
-async function createPreview(message: PlinkoMessage, bet: number, risk: PlinkoRisk) {
-  const image = await renderPlinkoBoard(risk);
+async function createPreview(message: PlinkoMessage, bet: number, options: PlinkoOptions) {
+  const image = await renderPlinkoBoard(options.risk);
 
   const embed = new CustomEmbed(
     message.member,
-    `**bet** $${bet.toLocaleString()}\n**risk** ${risk}`,
+    `**bet** $${bet.toLocaleString()}\n${formatOptions(options)}`,
   )
     .setHeader("plinko", message.author.avatarURL())
     .setImage("attachment://plinko.png");
@@ -217,30 +276,45 @@ async function createPreview(message: PlinkoMessage, bet: number, risk: PlinkoRi
   return {
     embeds: [embed],
     files: [{ attachment: image, name: "plinko.png" }],
-    components: [createButtons(risk)],
+    components: [createButtons(options)],
   };
 }
 
-/** Plays a single ball and returns the next bet, or undefined if the player cannot continue */
+function formatOptions({ risk, balls }: PlinkoOptions) {
+  return `**risk** ${risk}${balls > 1 ? `\n**balls** ${balls}` : ""}`;
+}
+
+function formatPayouts(payouts: number[]) {
+  return payouts.map((payout) => `\`${payout}x\``).join(" ");
+}
+
+/** Plays a round and returns the next bet, or undefined if the player cannot continue */
 async function drop(
   message: PlinkoMessage,
-  msg: Message,
+  reply: Reply,
   bet: number,
   betArgument: string,
-  risk: PlinkoRisk,
+  options: PlinkoOptions,
   isReplay: boolean,
 ): Promise<number | undefined> {
   recentCommands.set(message.author.id, Date.now());
 
   const forceLose = await redis.sismember(Constants.redis.nypsi.FORCE_LOSE, message.author.id);
 
-  const { path, payout } = dropPlinkoBall(risk, Boolean(forceLose));
-  const { animation, still, duration } = await renderPlinkoDrop(path, risk);
+  const drops = Array.from({ length: options.balls }, () =>
+    dropPlinkoBall(options.risk, Boolean(forceLose)),
+  );
+  const payouts = drops.map((i) => i.payout);
+
+  const { animation, still, duration } = await renderPlinkoDrop(
+    drops.map((i) => i.path),
+    options.risk,
+  );
 
   if (bet > (await getBalance(message.member))) {
-    await msg.edit({
+    await reply({
       embeds: [new ErrorEmbed("you cannot afford this bet")],
-      components: [createButtons(risk, true)],
+      components: [createButtons(options, true)],
       attachments: [],
     });
     return;
@@ -248,41 +322,40 @@ async function drop(
 
   await addCooldown(cmd.name, message.member, 10);
 
-  const win = payout > 1;
-  const multi = win
+  const multi = payouts.some((payout) => payout > 1)
     ? (await getGambleMulti(message.member, message.client as NypsiClient, message.guildId)).multi
     : 0;
-  const returned = calculatePlinkoReturn(bet, payout, multi);
+  const returned = calculatePlinkoReturn(bet, payouts, multi);
 
-  if (win) await addBalance(message.member, returned - bet);
-  else await removeBalance(message.member, bet - returned);
+  if (returned > bet) await addBalance(message.member, returned - bet);
+  else if (returned < bet) await removeBalance(message.member, bet - returned);
 
   const embed = new CustomEmbed(
     message.member,
-    `**bet** $${bet.toLocaleString()}\n**risk** ${risk}\n\n*dropping..*`,
+    `**bet** $${bet.toLocaleString()}\n${formatOptions(options)}\n\n*dropping..*`,
   )
     .setHeader("plinko", message.author.avatarURL())
     .setImage("attachment://plinko.gif");
 
   const [, resultEmbed] = await Promise.all([
-    msg.edit({
+    reply({
       embeds: [embed],
       files: [{ attachment: animation, name: "plinko.gif" }],
       attachments: [],
-      components: [createButtons(risk, true)],
+      components: [createButtons(options, true)],
     }),
-    finish(message, { bet, risk, payout, returned, multi, win, isReplay }),
+    finish(message, { bet, options, payouts, returned, multi, isReplay }),
   ]);
 
   await sleep(duration + LOAD_DELAY);
 
   const next = await getBet(message, betArgument);
 
-  await msg.edit({
+  await reply({
     embeds: [resultEmbed],
     files: [{ attachment: still, name: "plinko.png" }],
     attachments: [],
-    components: [createButtons(risk, Boolean(next.error))],
+    components: [createButtons(options, Boolean(next.error))],
   });
 
   return next.bet;
@@ -292,23 +365,27 @@ async function finish(
   message: PlinkoMessage,
   result: {
     bet: number;
-    risk: PlinkoRisk;
-    payout: number;
+    options: PlinkoOptions;
+    payouts: number[];
     returned: number;
     multi: number;
-    win: boolean;
     isReplay: boolean;
   },
 ) {
-  const { bet, risk, payout, returned, multi, win, isReplay } = result;
+  const { bet, options, payouts, returned, multi, isReplay } = result;
   const client = message.client as NypsiClient;
+
+  const state = returned > bet ? "win" : returned < bet ? "lose" : "draw";
+  const averagePayout = payouts.reduce((total, payout) => total + payout, 0) / payouts.length;
+
+  const outcome = `${formatOptions(options)}\n**landed on** ${formatPayouts(payouts)}`;
 
   let earnedXp = 0;
   let eventProgress: number;
 
-  if (win) {
+  if (state === "win") {
     [earnedXp, eventProgress] = await Promise.all([
-      calcEarnedGambleXp(message.member, client, bet, payout, message.guildId),
+      calcEarnedGambleXp(message.member, client, bet, averagePayout, message.guildId),
       addEventProgress(client, message.member, "plinko", 1),
     ]);
 
@@ -327,44 +404,54 @@ async function finish(
     userId: message.author.id,
     bet,
     game: "plinko",
-    outcome: `**risk** ${risk}\n**landed on** ${payout}x`,
-    result: win ? "win" : "lose",
+    outcome,
+    result: state,
     earned: returned,
     xp: earnedXp,
   });
 
-  gamble(message.author, "plinko", bet, win ? "win" : "lose", id, returned);
+  gamble(message.author, "plinko", bet, state, id, returned);
 
   const screen = {
     bet,
-    insert: `**risk** ${risk}\n**landed on** ${payout}x`,
+    insert: outcome,
     userId: message.author.id,
   };
 
-  const description = win
-    ? await renderGambleScreen({
-        ...screen,
-        state: "win",
-        winnings: returned,
-        multiplier: multi,
-        eventProgress,
-      })
-    : (await renderGambleScreen({ ...screen, state: "lose" })) +
-      `\n**you got back** $${returned.toLocaleString()}`;
+  let description: string;
+
+  if (state === "win") {
+    description = await renderGambleScreen({
+      ...screen,
+      state,
+      winnings: returned,
+      multiplier: multi,
+      eventProgress,
+    });
+  } else {
+    description = await renderGambleScreen({ ...screen, state });
+
+    if (state === "lose") description += `\n**you got back** $${returned.toLocaleString()}`;
+  }
 
   return new CustomEmbed(message.member, description)
     .setHeader("plinko", message.author.avatarURL())
     .setImage("attachment://plinko.png")
-    .setColor(win ? Constants.EMBED_SUCCESS_COLOR : Constants.EMBED_FAIL_COLOR)
+    .setColor(RESULT_COLORS[state])
     .setFooter({ text: earnedXp > 0 ? `+${earnedXp}xp | id: ${id}` : `id: ${id}` });
 }
 
-function createButtons(risk: PlinkoRisk, disabled = false) {
+function createButtons({ risk, balls }: PlinkoOptions, disabled = false) {
   return new ActionRowBuilder<MessageActionRowComponentBuilder>().addComponents(
     new ButtonBuilder()
       .setCustomId("plinko-drop")
       .setLabel("drop")
       .setStyle(ButtonStyle.Success)
+      .setDisabled(disabled),
+    new ButtonBuilder()
+      .setCustomId("plinko-balls")
+      .setLabel(`balls: ${balls}`)
+      .setStyle(ButtonStyle.Secondary)
       .setDisabled(disabled),
     new ButtonBuilder()
       .setCustomId("plinko-risk")
@@ -410,8 +497,8 @@ async function trackReplay(message: PlinkoMessage): Promise<boolean> {
 
 async function isUnavailable(
   message: PlinkoMessage,
-  msg: Message,
-  risk: PlinkoRisk,
+  reply: Reply,
+  options: PlinkoOptions,
 ): Promise<boolean> {
   const [restarting, maintenance] = await Promise.all([
     redis.get(`${Constants.redis.nypsi.RESTART}:${(message.client as NypsiClient).cluster.id}`),
@@ -419,23 +506,23 @@ async function isUnavailable(
   ]);
 
   if (restarting === "t" && message.author.id !== Constants.OWNER_ID) {
-    await msg.edit({
+    await reply({
       embeds: [new CustomEmbed(message.member, "nypsi is rebooting, try again in a few minutes")],
-      components: [createButtons(risk, true)],
+      components: [createButtons(options, true)],
       attachments: [],
     });
     return true;
   }
 
   if (maintenance && !(await hasAdminPermission(message.member, "bypass-maintenance"))) {
-    await msg.edit({
+    await reply({
       embeds: [
         new CustomEmbed(
           message.member,
           "fun & moderation commands are still available to you. maintenance mode only prevents certain commands to prevent loss of progress",
         ).setTitle("⚠️ nypsi is under maintenance"),
       ],
-      components: [createButtons(risk, true)],
+      components: [createButtons(options, true)],
       attachments: [],
     });
     return true;

@@ -61,6 +61,11 @@ are quicker and need no decisions. Low and medium profit on 39% of drops and cli
 on 15% and has a 200x edge slot (1 in 2,048). The gamble multiplier applies to the entire winning payout
 without a cap, like Tower, Mines, and Blackjack.
 
-Payouts below 1x are recorded as losses, but the money returned is still stored in `earned`. The
-command opens a preview, and only the drop button plays. Drops after the first skip the cooldown but earn
+The bet is split evenly between the balls, and the gamble multiplier applies to each winning ball rather
+than the round's net result, so RTP is the same for every ball count. A round is one game for stats, XP and
+events: a win only if the total returned is above the bet, and a draw if equal. With a 20% multiplier,
+medium wins about 39% of rounds with 1 ball and 34% with 3 to 10.
+
+Rounds returning less than the bet are recorded as losses, but the money returned is still stored in
+`earned`. The command opens a preview, and only the drop button plays. Drops after the first skip the cooldown but earn
 half XP.

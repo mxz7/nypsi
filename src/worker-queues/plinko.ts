@@ -24,7 +24,7 @@ const worker = new Worker<PlinkoJobData, PlinkoJobResult>(
     if (data.type === "preview") {
       images = { still: await renderPlinkoPreview(data.payouts) };
     } else {
-      const render = await renderPlinko(data.path, data.payouts);
+      const render = await renderPlinko(data.paths, data.payouts);
 
       images = { still: render.still, animation: render.animation };
       duration = render.duration;

@@ -42,9 +42,9 @@ async function runJob(data: PlinkoJobData): Promise<PlinkoRender> {
   return { animation, still, duration };
 }
 
-/** Renders a ball drop in the plinko worker */
-export function renderPlinkoDrop(path: boolean[], risk: PlinkoRisk): Promise<PlinkoRender> {
-  return runJob({ type: "drop", path, payouts: PLINKO_PAYOUTS[risk] });
+/** Renders a drop of one or more balls in the plinko worker */
+export function renderPlinkoDrop(paths: boolean[][], risk: PlinkoRisk): Promise<PlinkoRender> {
+  return runJob({ type: "drop", paths, payouts: PLINKO_PAYOUTS[risk] });
 }
 
 /** Returns the board before a ball is dropped, rendering each risk once */
