@@ -88,7 +88,6 @@ vi.mock("../../src/utils/functions/economy/utils.js", () => ({
   createUser: vi.fn(),
   userExists: vi.fn(async () => true),
   formatBet: vi.fn(async (bet: string) => parseInt(bet) || null),
-  renderGambleScreen: vi.fn(async (args: { state: string }) => args.state),
 }));
 vi.mock("../../src/utils/functions/economy/xp.js", () => ({
   addXp: mocks.addXp,
@@ -351,6 +350,20 @@ describe("plinko", () => {
     expect(mocks.createGame).toHaveBeenCalledWith(
       expect.objectContaining({ result: "lose", earned: 700, xp: 0 }),
     );
+  });
+
+  test.each([
+    [0.7, "**returned** $700"],
+    [2.5, "**returned** $3,500\n+**40%** bonus"],
+  ])("shows the amount returned at %fx without a result colour", async (payout, expected) => {
+    mocks.dropPlinkoBall.mockReturnValue({ path: [], payout });
+
+    const { interactions } = await play(["1000"], ["plinko-drop"]);
+
+    const embed = interactions[0].editReply.mock.calls[0][0].embeds[0].data;
+
+    expect(embed.description.endsWith(`\n\n${expected}`)).toBe(true);
+    expect(embed.color).toBeUndefined();
   });
 
   test("previews a risk change and uses it for the next drop", async () => {

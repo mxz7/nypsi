@@ -1,10 +1,8 @@
-import { flavors } from "@catppuccin/palette";
 import {
   ActionRowBuilder,
   ButtonBuilder,
   ButtonInteraction,
   ButtonStyle,
-  ColorResolvable,
   CommandInteraction,
   Interaction,
   InteractionUpdateOptions,
@@ -30,15 +28,14 @@ import {
   getGambleMulti,
   removeBalance,
 } from "../utils/functions/economy/balance.js";
-import { addEventProgress } from "../utils/functions/economy/events.js";
+import {
+  addEventProgress,
+  formatEventProgress,
+  getCurrentEvent,
+} from "../utils/functions/economy/events.js";
 import { addToGuildXP, getGuildName } from "../utils/functions/economy/guilds.js";
 import { createGame } from "../utils/functions/economy/stats.js";
-import {
-  createUser,
-  formatBet,
-  renderGambleScreen,
-  userExists,
-} from "../utils/functions/economy/utils.js";
+import { createUser, formatBet, userExists } from "../utils/functions/economy/utils.js";
 import { addXp, calcEarnedGambleXp } from "../utils/functions/economy/xp.js";
 import { getPrefix } from "../utils/functions/guilds/utils.js";
 import {
@@ -68,12 +65,6 @@ const LOAD_DELAY = 500;
 const BUTTON_TIME = 30_000;
 const DEFER_DELAY = 2000;
 const REPLAY_XP_MULTIPLIER = 0.5;
-
-const RESULT_COLORS = {
-  win: Constants.EMBED_SUCCESS_COLOR,
-  lose: Constants.EMBED_FAIL_COLOR,
-  draw: flavors.macchiato.colors.yellow.hex as ColorResolvable,
-};
 
 interface PlinkoOptions {
   risk: PlinkoRisk;
@@ -412,32 +403,17 @@ async function finish(
 
   gamble(message.author, "plinko", bet, state, id, returned);
 
-  const screen = {
-    bet,
-    insert: outcome,
-    userId: message.author.id,
-  };
+  let description = `**bet** $${bet.toLocaleString()}\n${outcome}\n\n**returned** $${returned.toLocaleString()}`;
 
-  let description: string;
+  if (multi > 0) description += `\n+**${Math.floor(multi * 100)}%** bonus`;
 
-  if (state === "win") {
-    description = await renderGambleScreen({
-      ...screen,
-      state,
-      winnings: returned,
-      multiplier: multi,
-      eventProgress,
-    });
-  } else {
-    description = await renderGambleScreen({ ...screen, state });
-
-    if (state === "lose") description += `\n**you got back** $${returned.toLocaleString()}`;
+  if (eventProgress) {
+    description += `\n\n${formatEventProgress(await getCurrentEvent(), eventProgress, message.author.id)}`;
   }
 
   return new CustomEmbed(message.member, description)
     .setHeader("plinko", message.author.avatarURL())
     .setImage("attachment://plinko.png")
-    .setColor(RESULT_COLORS[state])
     .setFooter({ text: earnedXp > 0 ? `+${earnedXp}xp | id: ${id}` : `id: ${id}` });
 }
 

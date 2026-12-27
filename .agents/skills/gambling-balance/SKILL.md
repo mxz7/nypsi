@@ -56,8 +56,9 @@ not delay acknowledgement.
 
 Every row is an even left/right choice, so risk only changes slot payouts in
 `src/utils/functions/plinko/payouts.ts`. The 12-row curves are shaped like Stake's but scaled from 99% to
-85% base RTP, deliberately just under Dragon Tower's average of about 87% across its floors because drops
-are quicker and need no decisions. Low and medium profit on 39% of drops and climb gradually. High profits
+about 87.5% base RTP, level with Dragon Tower's average of about 87% across its floors. Raise returns through
+the losing slots where possible, as winning slots are also scaled by the gamble multiplier: every risk stays
+just under 100% RTP with a 20% multiplier, and medium and high break even at about 21%. Low and medium profit on 39% of drops and climb gradually. High profits
 on 15% and has a 200x edge slot (1 in 2,048). The gamble multiplier applies to the entire winning payout
 without a cap, like Tower, Mines, and Blackjack.
 
