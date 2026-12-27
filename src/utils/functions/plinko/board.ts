@@ -1,4 +1,4 @@
-import { compressIndexes, encodeGif, GifFrame } from "./gif";
+import { compressIndexes, encodeGif, GifFrame, TRANSPARENT_INDEX } from "./gif";
 import { PLINKO_ROWS } from "./payouts";
 import sharp = require("sharp");
 
@@ -25,6 +25,7 @@ const FALL_FRAMES = 7;
 const BOUNCE_FRAMES = 6;
 const LANDING_FRAMES = 12;
 const PEG_FLASH_FRAMES = 9;
+const PEG_FLASH_STEP = 3;
 const BALL_STAGGER_FRAMES = 8;
 const PULSE_FRAMES = 14;
 const SLOT_PRESS = [5, 9, 10, 8, 5, 2, 0, -2, -2, -1, 0];
@@ -73,6 +74,7 @@ interface Board {
   pixels: Buffer;
   palette: Uint8Array;
   paletteLookup: Int16Array;
+  indexes: Uint8Array;
   firstFrame: Buffer;
   preview: Buffer;
   slots: { button: Sprite; winner: Sprite; glow: Sprite }[];
@@ -256,7 +258,7 @@ async function createPalette(art: BoardArt, sprites: SharedSprites): Promise<Uin
     const timeline = createTimeline(art, sprites, [path], () => 0.5);
 
     const falling = timeline[10 + slot * 5];
-    countColors(drawArea(art, changedArea([], falling), falling));
+    countColors(drawArea(art, combineAreas(changedAreas([], falling)), falling));
 
     const slotArea = { left: 0, top: SLOT_TOP - GLOW_SIZE / 2, right: WIDTH, bottom: HEIGHT };
 
@@ -278,7 +280,7 @@ async function createPalette(art: BoardArt, sprites: SharedSprites): Promise<Uin
   }
 
   const quantized = await sharp(pixels, { raw: { width, height, channels: 3 } })
-    .png({ palette: true, colours: 256, dither: 0 })
+    .png({ palette: true, colours: TRANSPARENT_INDEX, dither: 0 })
     .toBuffer();
 
   const result = await sharp(quantized).removeAlpha().raw().toBuffer();
@@ -287,7 +289,9 @@ async function createPalette(art: BoardArt, sprites: SharedSprites): Promise<Uin
   for (let i = 0; i < result.length; i += 3) colors.add(result.readUIntBE(i, 3));
 
   return new Uint8Array(
-    [...colors].slice(0, 256).flatMap((color) => [color >> 16, (color >> 8) & 255, color & 255]),
+    [...colors]
+      .slice(0, TRANSPARENT_INDEX)
+      .flatMap((color) => [color >> 16, (color >> 8) & 255, color & 255]),
   );
 }
 
@@ -338,6 +342,7 @@ async function createBoard(multipliers: number[]): Promise<Board> {
     ...art,
     palette,
     paletteLookup,
+    indexes,
     firstFrame: compressIndexes(indexes),
     preview: await renderStill(art),
   };
@@ -481,7 +486,9 @@ function createTimeline(
     }
 
     for (const hit of hits.values()) {
-      const flash = 1 - (frame - hit.frame) / PEG_FLASH_FRAMES;
+      const age = frame - hit.frame;
+      // Fading every few frames avoids encoding the whole glow again in each one
+      const flash = 1 - (age - (age % PEG_FLASH_STEP)) / PEG_FLASH_FRAMES;
 
       if (flash > 0) pegs.push(centered(sprites.flash, hit.x, hit.y, flash));
       pegs.push(centered(sprites.litPeg, hit.x, hit.y));
@@ -548,7 +555,21 @@ function drawLayer(pixels: Buffer, area: Rect, { sprite, x, y, alpha }: Layer) {
   }
 }
 
-function changedArea(previous: Layer[], next: Layer[]): Rect {
+function combineAreas(areas: Rect[]): Rect {
+  return {
+    left: Math.min(...areas.map((i) => i.left)),
+    top: Math.min(...areas.map((i) => i.top)),
+    right: Math.max(...areas.map((i) => i.right)),
+    bottom: Math.max(...areas.map((i) => i.bottom)),
+  };
+}
+
+function overlaps(a: Rect, b: Rect) {
+  return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+}
+
+/** Lists the separate areas that differ between two frames, merging any that overlap */
+function changedAreas(previous: Layer[], next: Layer[]): Rect[] {
   const isSame = (a: Layer) => (b: Layer) =>
     a.sprite === b.sprite && a.x === b.x && a.y === b.y && a.alpha === b.alpha;
 
@@ -557,14 +578,29 @@ function changedArea(previous: Layer[], next: Layer[]): Rect {
     ...next.filter((layer) => !previous.some(isSame(layer))),
   ];
 
-  if (changed.length === 0) return { left: 0, top: 0, right: 1, bottom: 1 };
+  if (changed.length === 0) return [{ left: 0, top: 0, right: 1, bottom: 1 }];
 
-  return {
-    left: Math.max(0, Math.min(...changed.map((i) => i.x))),
-    top: Math.max(0, Math.min(...changed.map((i) => i.y))),
-    right: Math.min(WIDTH, Math.max(...changed.map((i) => i.x + i.sprite.width))),
-    bottom: Math.min(HEIGHT, Math.max(...changed.map((i) => i.y + i.sprite.height))),
-  };
+  const areas: Rect[] = [];
+
+  for (const { sprite, x, y } of changed) {
+    let area: Rect = {
+      left: Math.max(0, x),
+      top: Math.max(0, y),
+      right: Math.min(WIDTH, x + sprite.width),
+      bottom: Math.min(HEIGHT, y + sprite.height),
+    };
+
+    let overlap = areas.findIndex((i) => overlaps(area, i));
+
+    while (overlap !== -1) {
+      area = combineAreas([area, ...areas.splice(overlap, 1)]);
+      overlap = areas.findIndex((i) => overlaps(area, i));
+    }
+
+    areas.push(area);
+  }
+
+  return areas;
 }
 
 function drawArea(art: BoardArt, area: Rect, layers: Layer[]): Buffer {
@@ -583,20 +619,41 @@ function drawArea(art: BoardArt, area: Rect, layers: Layer[]): Buffer {
   return pixels;
 }
 
-function renderPatch(board: Board, area: Rect, layers: Layer[], delay: number): GifFrame {
-  const width = area.right - area.left;
-  const height = area.bottom - area.top;
+/** Encodes the pixels that differ from the canvas, and updates the canvas to match */
+function renderPatch(
+  board: Board,
+  canvas: Uint8Array,
+  areas: Rect[],
+  layers: Layer[],
+  delay: number,
+): GifFrame {
+  const bounds = combineAreas(areas);
+  const width = bounds.right - bounds.left;
+  const height = bounds.bottom - bounds.top;
 
-  const pixels = drawArea(board, area, layers);
-  const indexes = new Uint8Array(width * height);
+  const indexes = new Uint8Array(width * height).fill(TRANSPARENT_INDEX);
 
-  for (let i = 0; i < indexes.length; i++) {
-    const color = (pixels[i * 3] << 16) | (pixels[i * 3 + 1] << 8) | pixels[i * 3 + 2];
+  for (const area of areas) {
+    const pixels = drawArea(board, area, layers);
+    let source = 0;
 
-    indexes[i] = findPaletteIndex(board, color);
+    for (let y = area.top; y < area.bottom; y++) {
+      let target = (y - bounds.top) * width + area.left - bounds.left;
+      let position = y * WIDTH + area.left;
+
+      for (let x = area.left; x < area.right; x++, source += 3, target++, position++) {
+        const color = (pixels[source] << 16) | (pixels[source + 1] << 8) | pixels[source + 2];
+        const index = findPaletteIndex(board, color);
+
+        if (index === canvas[position]) continue;
+
+        canvas[position] = index;
+        indexes[target] = index;
+      }
+    }
   }
 
-  return { x: area.left, y: area.top, width, height, delay, data: compressIndexes(indexes) };
+  return { x: bounds.left, y: bounds.top, width, height, delay, data: compressIndexes(indexes) };
 }
 
 function renderStill(art: BoardArt, layers: Layer[] = []): Promise<Buffer> {
@@ -638,12 +695,13 @@ export async function renderPlinko(
     { x: 0, y: 0, width: WIDTH, height: HEIGHT, delay: FRAME_DELAY, data: board.firstFrame },
   ];
 
+  const canvas = board.indexes.slice();
   let previous: Layer[] = [];
 
   timeline.forEach((layers, index) => {
     const delay = index === timeline.length - 1 ? FINAL_DELAY : FRAME_DELAY;
 
-    frames.push(renderPatch(board, changedArea(previous, layers), layers, delay));
+    frames.push(renderPatch(board, canvas, changedAreas(previous, layers), layers, delay));
     previous = layers;
   });
 

@@ -1,6 +1,11 @@
 const CLEAR_CODE = 256;
 const END_CODE = 257;
 const MAX_CODES = 4096;
+const TABLE_BITS = 14;
+const TABLE_SIZE = 1 << TABLE_BITS;
+
+/** Palette index that leaves the pixel from the previous frame in place */
+export const TRANSPARENT_INDEX = 255;
 
 export interface GifFrame {
   x: number;
@@ -12,8 +17,10 @@ export interface GifFrame {
   data: Buffer;
 }
 
+// A hash table small enough to stay in the CPU cache, unlike an array of every possible key.
 // Entries hold (generation << 12 | code), so resetting the dictionary only bumps the generation
-const dictionary = new Uint32Array(MAX_CODES * 256);
+const dictionary = new Uint32Array(TABLE_SIZE);
+const dictionaryKeys = new Uint32Array(TABLE_SIZE);
 let generation = 0;
 
 function nextGeneration() {
@@ -23,6 +30,17 @@ function nextGeneration() {
     dictionary.fill(0);
     generation = 1;
   }
+}
+
+/** Finds the slot holding a key, or the empty slot where it belongs */
+function findSlot(key: number) {
+  let slot = Math.imul(key, 0x9e3779b1) >>> (32 - TABLE_BITS);
+
+  while (dictionary[slot] >>> 12 === generation && dictionaryKeys[slot] !== key) {
+    slot = (slot + 1) & (TABLE_SIZE - 1);
+  }
+
+  return slot;
 }
 
 /** Compresses 8-bit palette indexes into GIF image data */
@@ -71,7 +89,8 @@ export function compressIndexes(pixels: Uint8Array): Buffer {
 
   for (let i = 1; i < pixels.length; i++) {
     const key = (current << 8) | pixels[i];
-    const entry = dictionary[key];
+    const slot = findSlot(key);
+    const entry = dictionary[slot];
 
     if (entry >>> 12 === generation) {
       current = entry & 4095;
@@ -82,7 +101,8 @@ export function compressIndexes(pixels: Uint8Array): Buffer {
 
     if (nextCode < MAX_CODES) {
       if (nextCode === 1 << codeSize) codeSize++;
-      dictionary[key] = ((generation << 12) | nextCode) >>> 0;
+      dictionaryKeys[slot] = key;
+      dictionary[slot] = ((generation << 12) | nextCode) >>> 0;
       nextCode++;
     } else {
       writeCode(CLEAR_CODE);
@@ -106,7 +126,7 @@ export function compressIndexes(pixels: Uint8Array): Buffer {
   return output.subarray(0, length);
 }
 
-/** Builds a GIF that plays once, where each frame only replaces its own rectangle */
+/** Builds a GIF that plays once, where each frame is drawn over the previous one */
 export function encodeGif(
   width: number,
   height: number,
@@ -125,7 +145,18 @@ export function encodeGif(
   const parts: Buffer[] = [header, colors];
 
   for (const frame of frames) {
-    const descriptor = Buffer.from([0x21, 0xf9, 4, 4, 0, 0, 0, 0, 0x2c, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    const descriptor = Buffer.from([
+      0x21,
+      0xf9,
+      4,
+      5,
+      0,
+      0,
+      TRANSPARENT_INDEX,
+      0,
+      0x2c,
+      ...Array<number>(9).fill(0),
+    ]);
     descriptor.writeUInt16LE(frame.delay, 4);
     descriptor.writeUInt16LE(frame.x, 9);
     descriptor.writeUInt16LE(frame.y, 11);

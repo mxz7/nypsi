@@ -10,15 +10,18 @@ description: How Plinko animations are drawn, encoded and passed between process
 
 ## Encoding
 
-`board.ts` draws each frame as layers over a static board, and `gif.ts` encodes only the rectangle that
-changed. Animated WebP was measured at 9-14x the CPU for a similar or larger file, with no visible gain.
+`board.ts` draws each frame as layers over a static board. Only the areas that changed are redrawn, and
+each frame is one rectangle around them, with unchanged pixels sent as the reserved `TRANSPARENT_INDEX`.
+This makes a 10 ball GIF about 19% smaller, so the palette is limited to 255 colors. Animated WebP was measured at 9-14x the CPU for a similar or larger file, with no visible gain.
 Each risk's board and palette are prepared once per process and reused.
 
 Several balls share one GIF, staggered by a few frames. A playing GIF cannot be added to, as editing the
-message restarts it, so all balls are chosen before rendering. The changed rectangle covers every moving
-ball, so cost grows with the count: on the production server, about 45ms and 180 KB for 1 ball,
-195ms and 750 KB for 5, and 400ms and 1.5 MB for 10. An M-series Mac is about 2.5-3x faster. The worker
-renders one job at a time.
+message restarts it, so all balls are chosen before rendering. Cost grows with the count: on an M-series
+Mac, about 15ms and 140 KB for 1 ball, 65ms and 500 KB for 5, and 135ms and 940 KB for 10. The production
+server was about 2.5-3x slower when last measured. The worker renders one job at a time.
+
+Glows that change every frame are the largest cost in file size, as gradients compress badly. The peg
+flash fades every 3 frames for this reason, which looks the same and saves a further 20-25%.
 
 ## Returning results through BullMQ
 
