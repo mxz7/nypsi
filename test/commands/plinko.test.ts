@@ -289,7 +289,7 @@ describe("plinko", () => {
       .mockReturnValueOnce({ path: [false], payout: 0.5 })
       .mockReturnValueOnce({ path: [true], payout: 3 });
 
-    const { send } = await play(["x3", "3000"], ["plinko-drop"]);
+    const { send, interactions } = await play(["x3", "3000"], ["plinko-drop"]);
 
     expect(getLabels(send.mock.calls[0][0].components)).toContain("balls: 3");
     expect(mocks.renderPlinkoDrop).toHaveBeenCalledWith([[true], [false], [true]], "medium");
@@ -301,6 +301,9 @@ describe("plinko", () => {
         earned: 6800,
         outcome: "**risk** medium\n**balls** 3\n**landed on** `1.5x` `0.5x` `3x`",
       }),
+    );
+    expect(interactions[0].editReply.mock.calls[0][0].embeds[0].data.description).toBe(
+      "**bet** $3,000\n**risk** medium\n**balls** 3\n\n**returned** $6,800\n+**40%** bonus",
     );
   });
 

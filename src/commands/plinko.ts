@@ -403,7 +403,10 @@ async function finish(
 
   gamble(message.author, "plinko", bet, state, id, returned);
 
-  let description = `**bet** $${bet.toLocaleString()}\n${outcome}\n\n**returned** $${returned.toLocaleString()}`;
+  // The image counts the balls in each slot when there are several
+  const summary = options.balls > 1 ? formatOptions(options) : outcome;
+
+  let description = `**bet** $${bet.toLocaleString()}\n${summary}\n\n**returned** $${returned.toLocaleString()}`;
 
   if (multi > 0) description += `\n+**${Math.floor(multi * 100)}%** bonus`;
 

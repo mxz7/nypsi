@@ -1,3 +1,4 @@
+import { PLINKO_BALLS } from "./game";
 import { compressIndexes, encodeGif, GifFrame, TRANSPARENT_INDEX } from "./gif";
 import { PLINKO_ROWS } from "./payouts";
 import sharp = require("sharp");
@@ -19,6 +20,9 @@ const SLOT_LIP = 6;
 const SLOT_CORNER = 10;
 const GLOW_SIZE = 116;
 
+const COUNT_TOP = 566;
+const COUNT_HEIGHT = 26;
+
 const FRAME_DELAY = 3;
 const FINAL_DELAY = 500;
 const FALL_FRAMES = 7;
@@ -27,13 +31,22 @@ const LANDING_FRAMES = 12;
 const PEG_FLASH_FRAMES = 9;
 const PEG_FLASH_STEP = 3;
 const BALL_STAGGER_FRAMES = 8;
+const FAST_STAGGER_FRAMES = 4;
+const FAST_STAGGER_BALLS = 10;
 const PULSE_FRAMES = 14;
 const SLOT_PRESS = [5, 9, 10, 8, 5, 2, 0, -2, -2, -1, 0];
 
 const BACKGROUND = "#15161e";
 const PEG_COLOR = "#c9cce0";
-const BALL_COLOR = "#ff5fa8";
 const FONT_FAMILY = "Inter, sans-serif";
+
+const BALL_COLORS = [
+  { light: "#ffd3e6", main: "#ff5fa8", dark: "#c4246f" },
+  { light: "#d6f0ff", main: "#45b6ff", dark: "#1a6fb5" },
+  { light: "#dcffe6", main: "#55dd88", dark: "#1f8f4d" },
+  { light: "#ece4ff", main: "#a98bff", dark: "#6644c4" },
+  { light: "#fff3cc", main: "#ffd44d", dark: "#b88a12" },
+];
 
 const LOSS_COLOR = { face: "#34384e", lip: "#232636", text: "#a9aecb" };
 const WIN_COLORS = [
@@ -82,11 +95,17 @@ interface Board {
 
 type BoardArt = Pick<Board, "pixels" | "slots">;
 
-interface SharedSprites {
+interface BallSprites {
   ball: Sprite;
   trail: Sprite;
   flash: Sprite;
   litPeg: Sprite;
+}
+
+interface SharedSprites {
+  balls: BallSprites[];
+  /** Labels for the number of balls in a slot, starting from one */
+  counts: Sprite[];
   slotEraser: Sprite;
   slotShade: Sprite;
 }
@@ -117,27 +136,44 @@ function radialGlow(size: number, color: string, opacity: number) {
   );
 }
 
+async function createBallSprites(color: (typeof BALL_COLORS)[number]): Promise<BallSprites> {
+  const ballSize = BALL_RADIUS * 2 + 2;
+  const ballCenter = ballSize / 2;
+
+  const [ball, trail, flash, litPeg] = await Promise.all([
+    createSprite(
+      ballSize,
+      ballSize,
+      `<defs><radialGradient id="b" cx="0.36" cy="0.3" r="0.75"><stop offset="0" stop-color="${color.light}"/><stop offset="0.35" stop-color="${color.main}"/><stop offset="1" stop-color="${color.dark}"/></radialGradient></defs><circle cx="${ballCenter}" cy="${ballCenter}" r="${BALL_RADIUS}" fill="url(#b)"/>`,
+    ),
+    createSprite(
+      ballSize,
+      ballSize,
+      `<circle cx="${ballCenter}" cy="${ballCenter}" r="${BALL_RADIUS - 3}" fill="${color.main}"/>`,
+    ),
+    radialGlow(46, color.main, 0.9),
+    createSprite(
+      PEG_RADIUS * 2 + 4,
+      PEG_RADIUS * 2 + 4,
+      `<circle cx="${PEG_RADIUS + 2}" cy="${PEG_RADIUS + 2}" r="${PEG_RADIUS + 1}" fill="${color.main}"/>`,
+    ),
+  ]);
+
+  return { ball, trail, flash, litPeg };
+}
+
 function getSharedSprites() {
   sharedSprites ??= (async () => {
-    const ballSize = BALL_RADIUS * 2 + 2;
-    const ballCenter = ballSize / 2;
-
-    const [ball, trail, flash, litPeg, slotEraser, slotShade] = await Promise.all([
-      createSprite(
-        ballSize,
-        ballSize,
-        `<defs><radialGradient id="b" cx="0.36" cy="0.3" r="0.75"><stop offset="0" stop-color="#ffd3e6"/><stop offset="0.35" stop-color="${BALL_COLOR}"/><stop offset="1" stop-color="#c4246f"/></radialGradient></defs><circle cx="${ballCenter}" cy="${ballCenter}" r="${BALL_RADIUS}" fill="url(#b)"/>`,
-      ),
-      createSprite(
-        ballSize,
-        ballSize,
-        `<circle cx="${ballCenter}" cy="${ballCenter}" r="${BALL_RADIUS - 3}" fill="${BALL_COLOR}"/>`,
-      ),
-      radialGlow(46, BALL_COLOR, 0.9),
-      createSprite(
-        PEG_RADIUS * 2 + 4,
-        PEG_RADIUS * 2 + 4,
-        `<circle cx="${PEG_RADIUS + 2}" cy="${PEG_RADIUS + 2}" r="${PEG_RADIUS + 1}" fill="${BALL_COLOR}"/>`,
+    const [balls, counts, slotEraser, slotShade] = await Promise.all([
+      Promise.all(BALL_COLORS.map(createBallSprites)),
+      Promise.all(
+        Array.from({ length: Math.max(...PLINKO_BALLS) }, (_, i) =>
+          createSprite(
+            SLOT_WIDTH,
+            COUNT_HEIGHT,
+            `<text x="${SLOT_WIDTH / 2}" y="20" font-size="20" font-weight="800" font-family="${FONT_FAMILY}" fill="#ffffff" text-anchor="middle">x${i + 1}</text>`,
+          ),
+        ),
       ),
       createSprite(
         SLOT_WIDTH,
@@ -151,7 +187,7 @@ function getSharedSprites() {
       ),
     ]);
 
-    return { ball, trail, flash, litPeg, slotEraser, slotShade };
+    return { balls, counts, slotEraser, slotShade };
   })();
 
   return sharedSprites;
@@ -255,7 +291,7 @@ async function createPalette(art: BoardArt, sprites: SharedSprites): Promise<Uin
 
   for (let slot = 0; slot <= PLINKO_ROWS; slot++) {
     const path = Array.from({ length: PLINKO_ROWS }, (_, row) => row < slot);
-    const timeline = createTimeline(art, sprites, [path], () => 0.5);
+    const timeline = createTimeline(art, sprites, [path], () => 0.5, slot);
 
     const falling = timeline[10 + slot * 5];
     countColors(drawArea(art, combineAreas(changedAreas([], falling)), falling));
@@ -418,19 +454,24 @@ function pulseAlpha(age: number) {
 /**
  * Lists the layers drawn over the empty board in each frame.
  *
- * Slots pulse as each ball lands, then the other slots dim once the last ball has landed.
+ * Slots pulse as each ball lands, then the other slots dim once the last ball has landed. Drops of
+ * several balls also count the balls in each slot.
  */
 function createTimeline(
   art: BoardArt,
   sprites: SharedSprites,
   paths: boolean[][],
   random: () => number,
+  firstColor = 0,
 ): Layer[][] {
+  const stagger = paths.length > FAST_STAGGER_BALLS ? FAST_STAGGER_FRAMES : BALL_STAGGER_FRAMES;
+
   const balls = paths.map((path, i) => {
     const positions = createBallPositions(path, random);
-    const start = i * BALL_STAGGER_FRAMES;
+    const start = i * stagger;
 
     return {
+      art: sprites.balls[(firstColor + i) % sprites.balls.length],
       path,
       positions,
       start,
@@ -442,7 +483,7 @@ function createTimeline(
   const lastLanding = balls.at(-1).landing;
   const winners = new Set(balls.map((ball) => ball.slot));
 
-  const hits = new Map<string, { x: number; y: number; frame: number }>();
+  const hits = new Map<string, { x: number; y: number; frame: number; art: BallSprites }>();
   const timeline: Layer[][] = [];
 
   for (let frame = 0; frame < lastLanding + LANDING_FRAMES; frame++) {
@@ -455,12 +496,17 @@ function createTimeline(
     const slots: Layer[] = [];
 
     const landings = new Map<number, number>();
+    const counts = new Map<number, number>();
     const visibleSlots = new Set<number>();
 
-    for (const { path, positions, start, landing, slot } of balls) {
+    for (const { art: ballArt, path, positions, start, landing, slot } of balls) {
       const position = positions[frame - start];
 
-      if (frame >= landing) landings.set(slot, frame - landing);
+      if (frame >= landing) {
+        landings.set(slot, frame - landing);
+        counts.set(slot, (counts.get(slot) ?? 0) + 1);
+      }
+
       if (!position) continue;
 
       if (position.hitRow !== undefined) {
@@ -469,6 +515,7 @@ function createTimeline(
         hits.set(`${position.hitRow}:${column}`, {
           ...pegPosition(position.hitRow, column),
           frame,
+          art: ballArt,
         });
       }
 
@@ -476,11 +523,11 @@ function createTimeline(
         const previous = positions[frame - start - age];
 
         if (previous) {
-          falling.push(centered(sprites.trail, previous.x, previous.y, 0.4 - age * 0.08));
+          falling.push(centered(ballArt.trail, previous.x, previous.y, 0.4 - age * 0.08));
         }
       }
 
-      falling.push(centered(sprites.ball, position.x, position.y));
+      falling.push(centered(ballArt.ball, position.x, position.y));
 
       if (position.y + BALL_RADIUS >= SLOT_TOP) visibleSlots.add(slot);
     }
@@ -490,8 +537,8 @@ function createTimeline(
       // Fading every few frames avoids encoding the whole glow again in each one
       const flash = 1 - (age - (age % PEG_FLASH_STEP)) / PEG_FLASH_FRAMES;
 
-      if (flash > 0) pegs.push(centered(sprites.flash, hit.x, hit.y, flash));
-      pegs.push(centered(sprites.litPeg, hit.x, hit.y));
+      if (flash > 0) pegs.push(centered(hit.art.flash, hit.x, hit.y, flash));
+      pegs.push(centered(hit.art.litPeg, hit.x, hit.y));
     }
 
     for (const [slot, age] of landings) {
@@ -520,6 +567,17 @@ function createTimeline(
         slots.push({ sprite: sprites.slotShade, x, y: SLOT_TOP, alpha: progress * 0.62 });
       }
     });
+
+    if (balls.length > 1) {
+      for (const [slot, count] of counts) {
+        slots.push({
+          sprite: sprites.counts[count - 1],
+          x: slotX(slot) - SLOT_WIDTH / 2,
+          y: COUNT_TOP,
+          alpha: 1,
+        });
+      }
+    }
 
     timeline.push([...pegs, ...glows, ...falling, ...slots]);
   }
@@ -681,6 +739,7 @@ export async function renderPlinko(
   random: () => number = Math.random,
 ): Promise<PlinkoRender> {
   if (paths.length === 0) throw new Error("at least one path is required");
+  if (paths.length > Math.max(...PLINKO_BALLS)) throw new Error("too many paths");
   if (paths.some((path) => path.length !== PLINKO_ROWS)) {
     throw new Error(`path must have ${PLINKO_ROWS} rows`);
   }

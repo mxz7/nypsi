@@ -3,7 +3,7 @@ import { PLINKO_PAYOUTS, PLINKO_ROWS, PlinkoRisk } from "./payouts";
 
 export const PLINKO_RISKS = Object.keys(PLINKO_PAYOUTS) as PlinkoRisk[];
 
-export const PLINKO_BALLS = [1, 3, 5, 7, 10];
+export const PLINKO_BALLS = [1, 3, 5, 7, 10, 20];
 
 export function parsePlinkoRisk(value: string): PlinkoRisk | undefined {
   switch (value.toLowerCase()) {

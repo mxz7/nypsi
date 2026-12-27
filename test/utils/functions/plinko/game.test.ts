@@ -58,7 +58,7 @@ test("cycles through every risk", () => {
 });
 
 test("parses ball counts without mistaking bets for them", () => {
-  expect(["x1", "X3", "x5"].map(parsePlinkoBalls)).toEqual([1, 3, 5]);
+  expect(["x1", "X3", "x20"].map(parsePlinkoBalls)).toEqual([1, 3, 20]);
   expect(["3", "x4", "5b", "max", ""].map(parsePlinkoBalls)).toEqual(Array(5).fill(undefined));
 });
 
