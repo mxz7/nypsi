@@ -30,6 +30,7 @@ import {
 } from "../utils/functions/guilds/cmd-channels";
 import { getLastCommand as getLastGuildCommand } from "../utils/functions/guilds/commands";
 import { checkAutoMute, checkMessageContent } from "../utils/functions/guilds/filters";
+import { consumeBroadcastMention } from "../utils/functions/guilds/mention-limit";
 import { addToMessageCache } from "../utils/functions/guilds/messages";
 import { isSlashOnly } from "../utils/functions/guilds/slash";
 import { getGuildName, getPrefix, hasGuild } from "../utils/functions/guilds/utils";
@@ -480,6 +481,10 @@ export default async function messageCreate(message: Message) {
       const channel = message.channel;
 
       if (!channel.isTextBased()) return;
+
+      const isBroadcast = message.mentions.everyone || message.mentions.roles.size > 0;
+
+      if (isBroadcast && !consumeBroadcastMention(message.guildId)) return;
 
       const payload: MentionJobData = {
         channelId: message.channelId,
