@@ -1581,17 +1581,15 @@ async function run(
           .setStyle(ButtonStyle.Secondary),
       );
 
-      if (
-        !(
-          (await prisma.market.count({
-            where: { AND: [{ itemId: item.id }, { completed: true }] },
-          })) < 5 &&
-          (await prisma.offer.count({
-            where: { AND: [{ itemId: item.id }, { sold: true }] },
-          })) < 5 &&
-          (await prisma.graphMetrics.count({ where: { category: `item-count-${item.id}` } })) < 5
-        )
-      ) {
+      if (!(
+        (await prisma.market.count({
+          where: { AND: [{ itemId: item.id }, { completed: true }] },
+        })) < 5 &&
+        (await prisma.offer.count({
+          where: { AND: [{ itemId: item.id }, { sold: true }] },
+        })) < 5 &&
+        (await prisma.graphMetrics.count({ where: { category: `item-count-${item.id}` } })) < 5
+      )) {
         topRow.addComponents(
           new ButtonBuilder()
             .setStyle(ButtonStyle.Link)
