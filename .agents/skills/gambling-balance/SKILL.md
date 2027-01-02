@@ -56,16 +56,19 @@ not delay acknowledgement.
 
 Every row is an even left/right choice, so risk only changes slot payouts in
 `src/utils/functions/plinko/payouts.ts`. The 12-row curves are shaped like Stake's but scaled from 99% to
-about 87.5% base RTP, level with Dragon Tower's average of about 87% across its floors. Raise returns through
-the losing slots where possible, as winning slots are also scaled by the gamble multiplier: every risk stays
-just under 100% RTP with a 20% multiplier, and medium and high break even at about 21%. Low and medium profit on 39% of drops and climb gradually. High profits
-on 15% and has a 200x edge slot (1 in 2,048). The gamble multiplier applies to the entire winning payout
+about 93.5% base RTP. Plinko needs no decisions, so keep it below High-Low (95%) and Blackjack (98.8%), both
+with and without a multiplier. Raise returns through the losing slots where possible, as winning slots are
+also scaled by the gamble multiplier. With a 20% multiplier, every risk returns about 104-105%, against
+114% for High-Low and 119% for Blackjack. Low profits on 39% of drops, returns the bet on another 39%, and
+loses only in its 0.1x centre slot. The slots beside it pay exactly 1x so the multiplier skips them, as
+paying more would make low return far more than the other risks with a multiplier. Medium profits on 39% and
+climbs gradually. High profits on 15% and has a 200x edge slot (1 in 2,048). The gamble multiplier applies to the entire winning payout
 without a cap, like Tower, Mines, and Blackjack.
 
 The bet is split evenly between the balls, and the gamble multiplier applies to each winning ball rather
 than the round's net result, so RTP is the same for every ball count. A round is one game for stats, XP and
 events: a win only if the total returned is above the bet, and a draw if equal. With a 20% multiplier,
-medium wins about 39% of rounds with 1 ball and 34% with 3 to 10.
+medium wins about 39% of rounds with 1 ball, 38% with 3, and 45% with 10.
 
 Rounds returning less than the bet are recorded as losses, but the money returned is still stored in
 `earned`. The command opens a preview, and only the drop button plays. Drops after the first skip the cooldown but earn

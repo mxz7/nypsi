@@ -41,7 +41,7 @@ export function dropPlinkoBall(risk: PlinkoRisk, forceLose = false) {
   do {
     path = Array.from({ length: PLINKO_ROWS }, () => randomInt(2) === 1);
     payout = PLINKO_PAYOUTS[risk][path.filter(Boolean).length];
-  } while (forceLose && payout > 1);
+  } while (forceLose && payout >= 1);
 
   return { path, payout };
 }
